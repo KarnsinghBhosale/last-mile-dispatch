@@ -126,4 +126,14 @@ Codex assisted with the MongoDB conversion, TypeScript refactoring and test desi
 | Avoid stale estimates | Changed an input after receiving a quote. The old result disappeared, and restoring the dimensions and recalculating returned ₹136.68. |
 | Validate status and rescheduling rules | Checked that another courier received HTTP 403 and that a past reschedule date returned HTTP 400 without changing the failed order. |
 
-Code0 sessions are still pending. The [Code0 worksheet](docs/Code0.md) lists independent checks for the required sessions.
+### Code0 development activities
+
+Codex used Frigga’s Code0 extension (2.3.5) in OpenVSCode Server for a local review. The Files panel and Inline Blame connected the implementation to its local commit context. Codex designed and ran the additional tests independently. This work used the local extension tools without Frigga chat or team indexing.
+
+| Activity | How Code0 helped | Independent check and outcome |
+| --- | --- | --- |
+| Check the shipping weight boundary | Opened the rate service from Files and inspected the base-weight comparison with Inline Blame. | Calculated the expected fees and checked the quote API. Prepaid local shipments cost ₹60 at 2 kg and ₹61.20 at 2.1 kg. |
+| Test courier access | Used the repository tree to compare the order controller’s assignment check with workflow coverage. | A second courier received 403 on read and pickup. The database history count stayed unchanged. |
+| Test delivery retries | Reviewed the date guard and customer check in the controller alongside the existing retry test. | Invalid and unauthorized retries left history unchanged. A valid retry saved the requested date, cleared the failure reason and reassigned the order. |
+
+See the [Code0 screenshots and verification notes](docs/Code0.md) and [the regression tests](backend/tests/workflow.mjs).
