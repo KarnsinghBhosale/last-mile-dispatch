@@ -1,0 +1,157 @@
+datasource db {
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+enum Role {
+  ADMIN
+  CUSTOMER
+  AGENT
+}
+
+enum OrderStatus {
+  PENDING // Order created, waiting for agent assignment
+  ASSIGNED // Agent assigned, waiting for pickup
+  PICKED_UP // Package picked up by agent
+  IN_TRANSIT // Package in transit
+  OUT_FOR_DELIVERY // Package out for delivery
+  DELIVERED // Successfully delivered
+  FAILED // Delivery failed (needs rescheduling)
+}
+
+enum OrderType {
+  B2B
+  B2C
+}
+
+enum PaymentType {
+  PREPAID
+  COD
+}
+
+model User {
+  id        String   @id @default(uuid()) @map("_id")
+  email     String   @unique
+  password  String
+  name      String
+  role      Role
+  createdAt DateTime @default(now())
+
+  // Fields specific to Delivery Agents
+  agentStatus   String? // "AVAILABLE", "BUSY", "OFFLINE"
+  currentZoneId String?
+  currentZone   Zone?   @relation("AgentZone", fields: [currentZoneId], references: [id])
+  latitude      Float?
+  longitude     Float?
+
+  // Relations
+  ordersCreated  Order[]         @relation("CustomerOrders")
+  ordersAssigned Order[]         @relation("AgentOrders")
+  trackingLogs   OrderTracking[]
+
+  @@index([currentZoneId])
+  @@index([role, agentStatus, currentZoneId])
+}
+
+model Zone {
+  id       String   @id @default(uuid()) @map("_id")
+  name     String   @unique // e.g. "North Zone", "South Zone"
+  pincodes String[] // Array of pincodes assigned to this zone
+  users    User[]   @relation("AgentZone")
+
+  // Relations to track pickup and drop zones
+  pickupOrders Order[] @relation("PickupZoneRelation")
+  dropOrders   Order[] @relation("DropZoneRelation")
+
+  @@index([pincodes])
+}
+
+model RateCard {
+  id                   String    @id @default(uuid()) @map("_id")
+  orderType            OrderType @unique // B2B or B2C
+  baseWeight           Float // e.g. 2.0 kg
+  baseRate             Float // e.g. 50.0
+  additionalWeightRate Float // Rate per kg above base weight, e.g. 10.0
+  interZoneMultiplier  Float // Multiplier for delivery between different zones, e.g. 1.5
+  codSurcharge         Float // Flat surcharge for COD, e.g. 15.0
+  updatedAt            DateTime  @updatedAt
+}
+
+model Order {
+  id             String @id @default(uuid()) @map("_id")
+  trackingNumber String @unique // Human readable tracking id e.g. LMT-100293
+  customerId     String
+  customer       User   @relation("CustomerOrders", fields: [customerId], references: [id])
+
+  agentId String?
+  agent   User?   @relation("AgentOrders", fields: [agentId], references: [id])
+
+  pickupAddress String
+  pickupPincode String
+  pickupZoneId  String
+  pickupZone    Zone   @relation("PickupZoneRelation", fields: [pickupZoneId], references: [id])
+
+  dropAddress String
+  dropPincode String
+  dropZoneId  String
+  dropZone    Zone   @relation("DropZoneRelation", fields: [dropZoneId], references: [id])
+
+  // Package specifications
+  length           Float
+  width            Float
+  height           Float
+  actualWeight     Float
+  volumetricWeight Float
+  chargeableWeight Float
+
+  // Financial specifications
+  orderType    OrderType
+  paymentType  PaymentType
+  baseCharge   Float
+  weightCharge Float
+  zoneCharge   Float // baseCharge + weightCharge multiplied by interZoneMultiplier if applicable
+  codSurcharge Float
+  totalCharge  Float
+
+  // Status and Scheduling
+  status          OrderStatus @default(PENDING)
+  failedReason    String? // Notes from agent if delivery failed
+  rescheduledDate DateTime? // Captures the customer's rescheduled date
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  // Relations
+  trackingHistory OrderTracking[]
+
+  @@index([customerId, createdAt])
+  @@index([agentId, status])
+  @@index([pickupZoneId])
+  @@index([dropZoneId])
+}
+
+model OrderTracking {
+  id        String      @id @default(uuid()) @map("_id")
+  orderId   String
+  order     Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  status    OrderStatus
+  notes     String?
+  actorId   String
+  actor     User        @relation(fields: [actorId], references: [id])
+  timestamp DateTime    @default(now())
+
+  @@index([orderId, timestamp])
+  @@index([actorId])
+}
+
+model SimulatedSMS {
+  id        String   @id @default(uuid()) @map("_id")
+  recipient String // Phone number
+  message   String
+  sentAt    DateTime @default(now())
+
+  @@index([sentAt])
+}
