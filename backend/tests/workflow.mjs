@@ -41,14 +41,28 @@ test('Seeded delivery from estimate through retry to completion', async t => {
   const update = (status, notes, expected) =>
     request(path + '/status', agent, { status, notes }, expected, 'PUT');
   const secondAgent = await login('agent.south', 'agent123');
+  const history = () => db.orderTracking.count({ where: { orderId: order.id } });
+  const beforeDeniedUpdate = await history();
+  await request(path, secondAgent, undefined, 403);
   await request(path + '/status', secondAgent, {status:'PICKED_UP'}, 403, 'PUT');
   assert.equal((await request(path,customer)).status, 'ASSIGNED');
+  assert.equal(await history(), beforeDeniedUpdate, 'Denied updates must not append tracking events');
   await update('FAILED', '', 400);
   await update('DELIVERED', undefined, 400);
   await update('FAILED', 'Customer away');
-  await request(path + '/reschedule', customer, {rescheduledDate:'2020-01-01T00:00:00Z'}, 400);
+  const beforeRetry = await history();
+  const future = new Date(Date.now() + 86400000).toISOString();
+  await request(path + '/reschedule', other, { rescheduledDate: future }, 403);
+  for (const rescheduledDate of ['2020-01-01T00:00:00Z', 'invalid']) {
+    await request(path + '/reschedule', customer, { rescheduledDate }, 400);
+  }
+  assert.equal(await history(), beforeRetry, 'Rejected retries must not append tracking events');
   assert.equal((await request(path, customer)).status, 'FAILED');
-  await request(path + '/reschedule', customer, { rescheduledDate: new Date(Date.now()+86400000).toISOString() });
+  await request(path + '/reschedule', customer, { rescheduledDate: future });
+  const retried = await db.order.findUniqueOrThrow({ where: { id: order.id } });
+  assert.equal(retried.rescheduledDate.toISOString(), future);
+  assert.equal(retried.failedReason, null);
+  assert.equal(retried.status, 'ASSIGNED');
   for (const status of ['PICKED_UP', 'IN_TRANSIT', 'OUT_FOR_DELIVERY', 'DELIVERED']) {
     assert.equal((await update(status)).status, status);
   }
@@ -75,4 +89,19 @@ test('Admin zone CRUD, duplicate rejection and invalid pricing', async () => {
   const [rate] = await request('/rate-cards',token);
   await request('/rate-cards',token,{...rate,baseRate:-5},400);
   await request('/orders?status=UNKNOWN',token,undefined,400);
+});
+
+test('Local prepaid B2C pricing at and above the base weight', async () => {
+  const { token } = await request('/auth/login', null, {
+    email: 'customer1@lastmile.com', password: 'customer123',
+  });
+  const parcel = {
+    length: 10, width: 10, height: 10, orderType: 'B2C', paymentType: 'PREPAID',
+    pickupPincode: '400001', dropPincode: '400002',
+  };
+  for (const [actualWeight, extra, total] of [[2, 0, 60], [2.1, 1.2, 61.2]]) {
+    const quote = await request('/orders/estimate', token, { ...parcel, actualWeight });
+    assert.equal(quote.weightCharge, extra);
+    assert.equal(quote.totalCharge, total);
+  }
 });
